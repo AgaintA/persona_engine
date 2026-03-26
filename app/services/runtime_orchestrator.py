@@ -1,35 +1,39 @@
-"""Runtime Orchestrator - 运行时编排器"""
+"""Runtime orchestrator for the persona engine."""
 
-import uuid
-from typing import Optional, Dict, Any, List
-from datetime import datetime
+from __future__ import annotations
 
-from ..types.schemas import (
-    AgentProfile, InteractionSignal, EventItem, BehaviorPolicy,
-    TraitDelta, RelationshipDelta, TurnRequest, TurnResponse
-)
+from typing import Optional
+
+from ..constants import MEMORY_REPEATED_PATTERN_COUNT
+from ..plugins import PluginManager
 from ..repositories import (
     InMemoryAgentRepository,
-    InMemoryMemoryRepository,
     InMemoryEventRepository,
+    InMemoryMemoryRepository,
     InMemorySignalRepository,
 )
-from .input_analyzer import InputAnalyzer
-from .event_detector import EventDetector
-from .state_engine import StateEngine
-from .memory_engine import MemoryEngine
+from ..time_utils import utc_now
+from ..types.schemas import AgentProfile, TraitSnapshot, TurnRequest, TurnResponse
 from .behavior_policy_engine import BehaviorPolicyEngine
-from .prompt_composer import PromptComposer
-from .evolution_engine import EvolutionEngine
-from .post_processor import PostProcessor
+from .cognitive_policy import CognitivePolicy, build_default_cognitive_policy
 from .drift_detector import DriftDetector
 from .emotional_contagion import EmotionalContagion
+from .event_detector import EventDetector
+from .evolution_engine import EvolutionEngine
+from .input_analyzer import InputAnalyzer
+from .memory_engine import MemoryEngine
 from .memory_enhancer import MemoryEnhancer
+from .persona_update_interpreter import PersonaUpdateInterpreter
+from .persona_write_gate import PersonaWriteGate
+from .post_processor import PostProcessor
+from .preference_engine import PreferenceEngine
+from .prompt_composer import PromptComposer
+from .state_engine import StateEngine
 from .style_analyzer import StyleAnalyzer
 
 
 class RuntimeOrchestrator:
-    """运行时编排器 - 串联所有服务"""
+    """Coordinate analysis, retrieval, generation, and persistence."""
 
     def __init__(
         self,
@@ -38,53 +42,65 @@ class RuntimeOrchestrator:
         event_repo: InMemoryEventRepository,
         signal_repo: InMemorySignalRepository,
         llm_client=None,
+        plugin_manager: PluginManager | None = None,
+        cognitive_policy: CognitivePolicy | None = None,
     ):
-        # 仓储
         self.agent_repo = agent_repo
         self.memory_repo = memory_repo
         self.event_repo = event_repo
         self.signal_repo = signal_repo
 
-        # 服务
+        self.cognitive_policy = cognitive_policy or build_default_cognitive_policy()
+
         self.input_analyzer = InputAnalyzer(llm_client)
         self.event_detector = EventDetector()
         self.state_engine = StateEngine()
-        self.memory_engine = MemoryEngine()
+        self.memory_engine = MemoryEngine(policy=self.cognitive_policy)
         self.policy_engine = BehaviorPolicyEngine()
         self.prompt_composer = PromptComposer()
         self.evolution_engine = EvolutionEngine()
         self.post_processor = PostProcessor()
 
-        # 新增: 功能增强模块
         self.drift_detector = DriftDetector()
         self.emotional_contagion = EmotionalContagion(contagion_strength=0.4)
         self.memory_enhancer = MemoryEnhancer()
+        self.persona_update_interpreter = PersonaUpdateInterpreter(policy=self.cognitive_policy)
+        self.persona_write_gate = PersonaWriteGate(policy=self.cognitive_policy)
+        self.preference_engine = PreferenceEngine()
         self.style_analyzer = StyleAnalyzer()
+        self.plugin_manager = plugin_manager or PluginManager()
 
-        # LLM 客户端
         self.llm_client = llm_client
 
     def process_turn(self, request: TurnRequest, debug: bool = False) -> TurnResponse:
-        """处理单轮对话"""
+        plugin_trace = {
+            "before_input_analyze": [],
+            "before_prompt_compose": [],
+            "after_response": [],
+            "before_persist_persona": [],
+        }
+        ritual_evidence = request.metadata.get("ritual_evidence") if request.metadata else None
 
-        # 1. 获取或创建 Agent Profile
         profile = self.agent_repo.get(request.agent_id)
         if not profile:
-            profile = self.agent_repo.create(
-                agent_id=request.agent_id,
-                user_id=request.user_id,
-            )
+            profile = self.agent_repo.create(request.agent_id, request.user_id)
+        profile.meta.cognitive_profile = self.cognitive_policy.profile_name
+        profile_before_turn = profile.model_dump(mode="json")
 
-        # 2. 输入分析 - 生成 InteractionSignal
+        request, plugin_trace["before_input_analyze"] = self.plugin_manager.run_before_input_analyze(
+            request=request,
+            profile=profile,
+        )
+
         turn_count = profile.meta.total_turns + 1
+        history_payload = [message.model_dump() for message in request.history]
         signal = self.input_analyzer.analyze(
             user_input=request.user_input,
             agent_id=request.agent_id,
-            history=[h.model_dump() for h in request.history],
+            history=history_payload,
             turn_count=turn_count,
         )
 
-        # 2.1 情绪感染 - 在状态更新前应用
         contagion_effect = self.emotional_contagion.apply_contagion(
             current_mood=profile.current_state.mood,
             user_emotion_valence=signal.emotion.valence,
@@ -92,21 +108,22 @@ class RuntimeOrchestrator:
             intensity=signal.emotion.intensity,
         )
 
-        # 2.2 人格漂移检测
-        self.drift_detector.add_signal({
-            "shaping_signals": signal.shaping_signals.model_dump(),
-            "turn": turn_count,
-        })
+        self.drift_detector.add_signal(
+            {
+                "shaping_signals": signal.shaping_signals.model_dump(),
+                "turn": turn_count,
+            }
+        )
+        drift_strengths = self.drift_detector.detect_drift()
         drift_summary = self.drift_detector.get_drift_summary()
 
-        # 3. 事件检测
+        ritual_event_candidate = request.metadata.get("ritual_event_candidate") if request.metadata else None
         events = self.event_detector.detect(
             signal=signal,
             profile=profile,
-            history=[h.model_dump() for h in request.history],
+            history=history_payload,
+            ritual_evidence=ritual_event_candidate,
         )
-
-        # 3.1 重要事件记录到记忆强化器
         for event in events:
             self.memory_enhancer.record_event(
                 event_type=event.event_type.value,
@@ -114,103 +131,116 @@ class RuntimeOrchestrator:
                 impact=event.impact.model_dump(),
             )
 
-        # 4. 更新当前状态 (包含情绪感染效果)
         new_state = self.state_engine.update(
             current_state=profile.current_state,
             signal=signal,
         )
-
-        # 应用情绪感染的状态变化
         if contagion_effect:
             if "energy_delta" in contagion_effect:
                 new_state.energy = max(20, min(100, new_state.energy + contagion_effect["energy_delta"]))
             if "closeness_delta" in contagion_effect:
                 new_state.closeness = max(10, min(95, new_state.closeness + contagion_effect["closeness_delta"]))
 
-        # 5. 检索相关记忆
+        updated_preferences = self.preference_engine.update(
+            current_preferences=profile.preference_profile,
+            signal=signal,
+            events=events,
+            relationship=profile.relationship,
+            current_state=new_state,
+        )
+
         available_memories = self.memory_repo.list_by_agent(request.agent_id)
         relevant_memories = self.memory_engine.retrieve(
             agent_id=request.agent_id,
             signal=signal,
             available_memories=available_memories,
         )
+        available_memory_map = {memory.memory_id: memory for memory in available_memories}
+        for memory_id in self.memory_engine.get_last_cached_memory_ids():
+            cached_memory = available_memory_map.get(memory_id)
+            if cached_memory:
+                self.memory_repo.update(cached_memory)
+        for memory in self.memory_engine.reactivate_memories(relevant_memories):
+            self.memory_repo.update(memory)
 
-        # 5.1 添加记忆强化的持久叙事
         persistent_narrative = self.memory_enhancer.get_persistent_narrative()
 
-        # 6. 生成行为策略
         policy = self.policy_engine.generate(
             traits=profile.traits,
             relationship=profile.relationship,
             current_state=new_state,
+            preferences=updated_preferences,
             signal=signal,
         )
 
-        # 6.1 记录用户风格
         self.style_analyzer.add_message(request.user_input, signal.model_dump())
         user_style = self.style_analyzer.analyze_style()
         style_description = self.style_analyzer.get_style_description()
 
-        # 7. 拼装 Prompt
         prompt = self.prompt_composer.compose(
             profile=profile,
             policy=policy,
             memories=relevant_memories,
             user_input=request.user_input,
+            ritual_evidence=ritual_evidence,
         )
-
-        # 7.1 在 prompt 中加入漂移信息 (如果检测到明显漂移)
         if drift_summary and "正在" in drift_summary:
             prompt += f"\n\n[系统提示: {drift_summary}]"
-
-        # 7.2 在 prompt 中加入持久叙事
         if persistent_narrative:
             prompt += f"\n\n[关系背景: {persistent_narrative}]"
-
-        # 7.3 在 prompt 中加入用户风格分析
         if style_description and len(self.style_analyzer.history) >= 3:
             prompt += f"\n\n[用户风格: {style_description}]"
 
-        # 8. 调用 LLM 生成回复
-        response_text = ""
+        plugin_sections, plugin_trace["before_prompt_compose"] = self.plugin_manager.run_before_prompt_compose(
+            request=request,
+            profile=profile,
+            signal=signal,
+            policy=policy,
+            memories=relevant_memories,
+            prompt=prompt,
+        )
+        if plugin_sections:
+            prompt += "\n\n" + "\n\n".join(section for section in plugin_sections if section)
+
         if self.llm_client:
             response_text = self.llm_client.generate(prompt)
         else:
-            # 如果没有 LLM 客户端，返回默认回复
             response_text = "我正在思考如何回应你..."
 
-        # 9. 后处理
         response_text = self.post_processor.process(
             response=response_text,
             profile=profile,
             signal=signal,
         )
 
-        # 9.1 添加共情回应 (如果检测到强烈情绪)
         if contagion_effect and contagion_effect.get("mood_shift"):
             empathy = self.emotional_contagion.get_empathy_response(
                 signal.emotion.valence,
                 signal.emotion.primary,
             )
             if empathy and empathy not in response_text:
-                response_text = empathy + " " + response_text
+                response_text = f"{empathy} {response_text}"
 
-        # 9.2 根据用户风格调整回复
         if len(self.style_analyzer.history) >= 2:
             response_text = self.style_analyzer.adapt_response_style(response_text, user_style)
 
-        # 10. 演化更新 - 更新 traits 和 relationship
+        response_text, plugin_trace["after_response"] = self.plugin_manager.run_after_response(
+            response_text=response_text,
+            request=request,
+            profile=profile,
+            signal=signal,
+            policy=policy,
+            memories=relevant_memories,
+        )
+
         long_term_signals = self.signal_repo.compute_long_term_signals(request.agent_id)
         recent_trend = self.signal_repo.compute_recent_trend(request.agent_id)
 
-        # 10.1 应用记忆强化对 trait 的加成
         boosted_traits = profile.traits.model_dump()
         for trait_name in boosted_traits:
             boost = self.memory_enhancer.calculate_memory_boost(trait_name)
             if boost > 0:
                 boosted_traits[trait_name] = min(100, int(boosted_traits[trait_name] + boost * 10))
-
-        from ..types.schemas import TraitSnapshot
         boosted_trait_snapshot = TraitSnapshot(**boosted_traits)
 
         new_traits, trait_delta = self.evolution_engine.update_traits(
@@ -220,37 +250,74 @@ class RuntimeOrchestrator:
             long_term_signals=long_term_signals,
             recent_trend=recent_trend,
         )
-
         new_relationship, relationship_delta = self.evolution_engine.update_relationship(
             current_relationship=profile.relationship,
             signal=signal,
             events=events,
         )
 
-        # 11. 更新 profile
+        interpretation = self.persona_update_interpreter.interpret(
+            profile=profile,
+            signal=signal,
+            events=events,
+            drift_strengths=drift_strengths,
+            ritual_evidence=ritual_evidence,
+        )
+        write_decision = self.persona_write_gate.decide(
+            current_relationship=profile.relationship,
+            interpretation=interpretation,
+            trait_delta=trait_delta,
+            relationship_delta=relationship_delta,
+        )
+        write_decision, plugin_trace["before_persist_persona"] = self.plugin_manager.run_before_persist_persona(
+            decision=write_decision,
+            trait_delta=trait_delta,
+            relationship_delta=relationship_delta,
+            request=request,
+            profile=profile,
+            signal=signal,
+            interpretation=interpretation,
+        )
+
+        new_traits, new_relationship, trait_delta, relationship_delta = self.persona_write_gate.enforce(
+            current_traits=profile.traits,
+            proposed_traits=new_traits,
+            current_relationship=profile.relationship,
+            proposed_relationship=new_relationship,
+            trait_delta=trait_delta,
+            relationship_delta=relationship_delta,
+            decision=write_decision,
+        )
+
         profile.traits = new_traits
         profile.relationship = new_relationship
         profile.current_state = new_state
+        profile.preference_profile = updated_preferences
         profile.meta.total_turns = turn_count
-        profile.meta.last_active_at = datetime.utcnow()
+        profile.meta.last_active_at = utc_now()
         self.agent_repo.update(profile)
+        profile_after_turn = profile.model_dump(mode="json")
 
-        # 12. 保存 Signal
         self.signal_repo.create(signal)
-
-        # 13. 保存 Events
         for event in events:
             self.event_repo.create(event)
 
-        # 14. 记忆写入
         should_write = self.memory_engine.should_write(
             signal=signal,
             events=events,
             trait_delta=trait_delta.model_dump(),
             relationship_delta=relationship_delta.model_dump(),
+            recent_memory_count=len(
+                self.memory_repo.list_by_agent(
+                    request.agent_id,
+                    memory_type=None,
+                    limit=MEMORY_REPEATED_PATTERN_COUNT,
+                )
+            ),
         )
 
         new_memories = []
+        updated_memories = []
         if should_write:
             memory_candidates = self.memory_engine.create_candidates(
                 agent_id=request.agent_id,
@@ -259,63 +326,99 @@ class RuntimeOrchestrator:
                 trait_delta=trait_delta.model_dump(),
                 relationship_delta=relationship_delta.model_dump(),
             )
-
-            for candidate in memory_candidates:
-                # 检查是否有相似记忆
-                similar = self.memory_repo.find_similar(request.agent_id, candidate.summary)
-                if similar:
-                    # 合并
-                    merged = self.memory_engine.merge_similar_memories(similar, candidate)
-                    self.memory_repo.update(merged)
-                else:
-                    # 创建新记忆
-                    self.memory_repo.create(candidate)
-                    new_memories.append(candidate)
-
-        # 构建响应
-        turn_id = signal.turn_id
+            create_memories, merge_updates = self.memory_engine.govern_candidates(
+                agent_id=request.agent_id,
+                candidates=memory_candidates,
+                existing_memories=self.memory_repo.list_by_agent(request.agent_id, limit=200),
+            )
+            for memory in merge_updates:
+                self.memory_repo.update(memory)
+                updated_memories.append(memory)
+            for memory in create_memories:
+                self.memory_repo.create(memory)
+                new_memories.append(memory)
 
         debug_info = None
         if debug:
             debug_info = {
                 "signal": signal.model_dump(),
-                "events": [e.model_dump() for e in events],
+                "events": [event.model_dump() for event in events],
                 "behavior_policy": policy.model_dump(),
-                "selected_memories": [m.model_dump() for m in relevant_memories],
+                "selected_memories": [memory.model_dump() for memory in relevant_memories],
+                "memory_retrieval_trace": [
+                    trace.model_dump(mode="json")
+                    for trace in self.memory_engine.get_last_retrieval_trace()
+                ],
                 "trait_delta": trait_delta.model_dump(),
                 "relationship_delta": relationship_delta.model_dump(),
                 "updated_traits": new_traits.model_dump(),
                 "updated_relationship": new_relationship.model_dump(),
-                "new_memories": [m.model_dump() for m in new_memories],
+                "updated_preferences": updated_preferences.model_dump(),
+                "new_memories": [memory.model_dump() for memory in new_memories],
+                "updated_memories": [memory.model_dump() for memory in updated_memories],
+                "memory_write_trace": [
+                    trace.model_dump(mode="json")
+                    for trace in self.memory_engine.get_last_write_trace()
+                ],
                 "drift_summary": drift_summary,
+                "drift_strengths": drift_strengths,
                 "contagion_effect": contagion_effect,
                 "persistent_narrative": persistent_narrative,
+                "ritual_evidence": ritual_evidence,
+                "persona_update_interpretation": interpretation.model_dump(),
+                "persona_write_decision": write_decision.model_dump(),
+                "cognitive_policy": self.cognitive_policy.to_debug_dict(),
                 "user_style": user_style,
+                "plugin_trace": plugin_trace,
+                "request_metadata": request.metadata,
+                "profile_before_turn": profile_before_turn,
+                "profile_after_turn": profile_after_turn,
+                "turn_profile_diff": self._build_profile_diff(
+                    profile_before_turn,
+                    profile_after_turn,
+                ),
             }
 
         return TurnResponse(
             response_text=response_text,
             agent_id=request.agent_id,
-            turn_id=turn_id,
+            turn_id=signal.turn_id,
             debug=debug_info,
         )
 
     def reset_agent(self, agent_id: str) -> Optional[AgentProfile]:
-        """重置 Agent"""
-
-        # 重置 profile
         profile = self.agent_repo.reset(agent_id)
-
         if profile:
-            # 清除相关数据
             self.memory_repo.delete_by_agent(agent_id)
             self.event_repo.delete_by_agent(agent_id)
             self.signal_repo.delete_by_agent(agent_id)
 
-            # 重置功能增强模块
             self.drift_detector = DriftDetector()
             self.emotional_contagion = EmotionalContagion(contagion_strength=0.4)
             self.memory_enhancer = MemoryEnhancer()
+            self.memory_engine = MemoryEngine(policy=self.cognitive_policy)
+            self.persona_update_interpreter = PersonaUpdateInterpreter(policy=self.cognitive_policy)
+            self.persona_write_gate = PersonaWriteGate(policy=self.cognitive_policy)
+            self.preference_engine = PreferenceEngine()
             self.style_analyzer = StyleAnalyzer()
-
         return profile
+
+    def _build_profile_diff(self, before: dict, after: dict) -> dict:
+        diff = {
+            "traits": {},
+            "relationship": {},
+            "current_state": {},
+        }
+
+        for section in ("traits", "relationship", "current_state"):
+            before_section = before.get(section, {})
+            after_section = after.get(section, {})
+            for key, before_value in before_section.items():
+                after_value = after_section.get(key)
+                if after_value != before_value:
+                    diff[section][key] = {
+                        "before": before_value,
+                        "after": after_value,
+                    }
+
+        return diff

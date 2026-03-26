@@ -27,6 +27,8 @@ class BackupManager:
         filename = f"{agent_id}_{timestamp}.json"
         filepath = self.backup_dir / filename
 
+        errors = []
+
         # 收集所有数据
         data = {
             "version": "1.0",
@@ -42,31 +44,34 @@ class BackupManager:
         try:
             agent = agent_repo.get(agent_id)
             data["agent"] = {
-                "profile": agent.model_dump(),
+                "profile": agent.model_dump(mode="json"),
             }
         except Exception as e:
-            data["error"] = f"Failed to export agent: {e}"
+            errors.append(f"Failed to export agent: {e}")
 
         # 导出 Memories
         try:
             memories = memory_repo.list_by_agent(agent_id)
-            data["memories"] = [m.model_dump() for m in memories]
+            data["memories"] = [m.model_dump(mode="json") for m in memories]
         except Exception as e:
-            data["error"] = f"Failed to export memories: {e}"
+            errors.append(f"Failed to export memories: {e}")
 
         # 导出 Events
         try:
             events = event_repo.list_by_agent(agent_id)
-            data["events"] = [e.model_dump() for e in events]
+            data["events"] = [e.model_dump(mode="json") for e in events]
         except Exception as e:
-            data["error"] = f"Failed to export events: {e}"
+            errors.append(f"Failed to export events: {e}")
 
         # 导出 Signals (简化版)
         try:
             signals = signal_repo.list_by_agent(agent_id)
             data["signals"] = [{"turn_id": s.turn_id, "created_at": s.created_at.isoformat()} for s in signals[:100]]
         except Exception as e:
-            data["error"] = f"Failed to export signals: {e}"
+            errors.append(f"Failed to export signals: {e}")
+
+        if errors:
+            data["errors"] = errors
 
         # 写入文件
         with open(filepath, "w", encoding="utf-8") as f:
@@ -93,20 +98,29 @@ class BackupManager:
                 "agent": False,
                 "memories": 0,
                 "events": 0,
-            }
+            },
+            "errors": [],
         }
 
         # 导入 Agent
         if data.get("agent"):
             try:
                 agent_data = data["agent"]["profile"]
-                # 创建或更新 Agent
                 from app.types.schemas import AgentProfile
                 agent = AgentProfile(**agent_data)
-                agent_repo.update(agent_data["agent_id"], agent)
+
+                existing = agent_repo.get(agent.agent_id)
+                if not existing:
+                    agent_repo.create(agent.agent_id, agent.user_id)
+
+                try:
+                    agent_repo.update(agent)
+                except TypeError:
+                    agent_repo.update(agent.agent_id, agent)
+
                 result["imported"]["agent"] = True
             except Exception as e:
-                result["error"] = f"Failed to import agent: {e}"
+                result["errors"].append(f"Failed to import agent: {e}")
 
         # 导入 Memories
         if data.get("memories"):
@@ -117,7 +131,7 @@ class BackupManager:
                     memory_repo.create(memory)
                 result["imported"]["memories"] = len(data["memories"])
             except Exception as e:
-                result["error"] = f"Failed to import memories: {e}"
+                result["errors"].append(f"Failed to import memories: {e}")
 
         # 导入 Events
         if data.get("events"):
@@ -128,9 +142,11 @@ class BackupManager:
                     event_repo.create(event)
                 result["imported"]["events"] = len(data["events"])
             except Exception as e:
-                result["error"] = f"Failed to import events: {e}"
+                result["errors"].append(f"Failed to import events: {e}")
 
-        result["success"] = True
+        result["success"] = not result["errors"]
+        if not result["errors"]:
+            result.pop("errors")
         return result
 
     def list_backups(self) -> List[Dict[str, Any]]:

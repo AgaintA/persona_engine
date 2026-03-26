@@ -1,8 +1,8 @@
 """Memory Enhancer - 记忆强化机制"""
 
 from typing import List, Dict, Optional
-from datetime import datetime
 from collections import defaultdict
+from ..time_utils import utc_now
 
 
 class MemoryEnhancer:
@@ -44,7 +44,7 @@ class MemoryEnhancer:
                 "type": event_type,
                 "salience": salience,
                 "impact": impact,
-                "timestamp": datetime.utcnow().isoformat(),
+                "timestamp": utc_now().isoformat(),
             })
 
             # 只保留最近10个重要事件

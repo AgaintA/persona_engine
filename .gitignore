@@ -1,0 +1,60 @@
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+
+# Node
+node_modules/
+.npm-cache/
+npm-cache/
+.pnpm-store/
+
+# Build outputs
+build/
+dist/
+dist-*/
+coverage/
+*.tsbuildinfo
+
+# Desktop app specific
+desktop/node_modules/
+desktop/.npm-cache/
+desktop/.electron-cache/
+desktop/.electron-builder-cache/
+desktop/dist/
+desktop/dist-electron/
+desktop/.vite/
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Databases / local data
+*.db
+*.sqlite
+*.sqlite3
+data/*.db
+
+# Local runtime artifacts
+tmp/
+.run-*.log

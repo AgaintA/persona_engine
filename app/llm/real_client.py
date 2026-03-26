@@ -1,14 +1,14 @@
-"""Real LLM Client - 真实 LLM 调用"""
+"""Real LLM client."""
 
 import json
 import time
-from typing import Optional, Dict, Any
+from typing import Dict
 
 import requests
 
 
 class RealLLMClient:
-    """真实 LLM 客户端 - 支持 OpenAI, Google Gemini, MiniMax"""
+    """Real LLM client supporting OpenAI-compatible, Google, and MiniMax APIs."""
 
     def __init__(
         self,
@@ -23,19 +23,14 @@ class RealLLMClient:
         self.model = model
         self.timeout = timeout
         self.max_retries = max_retries
+        self.fallback_model = "MiniMax-M2.5-highspeed"
 
-        # 检测 API 类型
         self._is_google = "generativelanguage.googleapis.com" in base_url or "google" in base_url.lower()
         self._is_minimax = "minimax" in base_url.lower()
 
         self._session = requests.Session()
         if self._is_google:
             self._session.headers.update({"Content-Type": "application/json"})
-        elif self._is_minimax:
-            self._session.headers.update({
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-            })
         else:
             self._session.headers.update({
                 "Authorization": f"Bearer {api_key}",
@@ -48,7 +43,6 @@ class RealLLMClient:
         temperature: float = 0.7,
         max_tokens: int = 1000,
     ) -> str:
-        """调用 LLM 生成回复"""
         return self._generate_with_retry(
             messages=[{"role": "user", "content": prompt}],
             temperature=temperature,
@@ -61,7 +55,6 @@ class RealLLMClient:
         temperature: float = 0.7,
         max_tokens: int = 1000,
     ) -> str:
-        """使用消息历史调用 LLM"""
         return self._generate_with_retry(
             messages=messages,
             temperature=temperature,
@@ -74,7 +67,6 @@ class RealLLMClient:
         temperature: float = 0.7,
         max_tokens: int = 1000,
     ) -> str:
-        """带重试的生成"""
         last_error = None
 
         for attempt in range(self.max_retries):
@@ -88,9 +80,7 @@ class RealLLMClient:
 
                 if response is None:
                     if attempt < self.max_retries - 1:
-                        wait_time = 2 ** attempt
-                        print(f"Rate limited, waiting {wait_time}s...")
-                        time.sleep(wait_time)
+                        time.sleep(2 ** attempt)
                         continue
                     raise LLMRequestError("Rate limited after retries")
 
@@ -98,10 +88,10 @@ class RealLLMClient:
 
             except requests.exceptions.Timeout:
                 last_error = LLMTimeoutError("LLM request timeout")
-            except requests.exceptions.RequestException as e:
-                last_error = LLMRequestError(f"LLM request failed: {str(e)}")
-            except (KeyError, json.JSONDecodeError) as e:
-                last_error = LLMResponseError(f"Invalid LLM response: {str(e)}")
+            except requests.exceptions.RequestException as exc:
+                last_error = LLMRequestError(f"LLM request failed: {str(exc)}")
+            except (KeyError, json.JSONDecodeError, TypeError) as exc:
+                last_error = LLMResponseError(f"Invalid LLM response: {str(exc)}")
 
             if not isinstance(last_error, LLMRequestError) or "429" not in str(last_error):
                 raise last_error
@@ -114,7 +104,6 @@ class RealLLMClient:
         temperature: float,
         max_tokens: int,
     ) -> str:
-        """OpenAI 格式调用"""
         response = self._session.post(
             f"{self.base_url}/chat/completions",
             json={
@@ -139,7 +128,6 @@ class RealLLMClient:
         temperature: float,
         max_tokens: int,
     ) -> str:
-        """Google Gemini 格式调用"""
         contents = []
         for msg in messages:
             role = "user" if msg["role"] == "user" else "model"
@@ -149,10 +137,10 @@ class RealLLMClient:
             f"{self.base_url}/v1beta/models/{self.model}:generateContent",
             json={
                 "contents": contents,
-                "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens}
+                "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens},
             },
             timeout=self.timeout,
-            params={"key": self.api_key}
+            params={"key": self.api_key},
         )
 
         if response.status_code == 429:
@@ -171,11 +159,34 @@ class RealLLMClient:
         temperature: float,
         max_tokens: int,
     ) -> str:
-        """MiniMax 格式调用"""
-        # MiniMax 需要特定的模型名称格式
-        model_name = self.model
+        candidate_models = [self.model]
+        if self.fallback_model and self.fallback_model not in candidate_models:
+            candidate_models.append(self.fallback_model)
 
-        # 避免 URL 重复拼接 /v1
+        last_error = None
+        for model_name in candidate_models:
+            try:
+                return self._generate_minimax_with_model(
+                    model_name=model_name,
+                    messages=messages,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                )
+            except LLMResponseError as exc:
+                last_error = exc
+                if "not support model" in str(exc).lower():
+                    continue
+                raise
+
+        raise last_error or LLMResponseError("MiniMax response error")
+
+    def _generate_minimax_with_model(
+        self,
+        model_name: str,
+        messages: list[Dict[str, str]],
+        temperature: float,
+        max_tokens: int,
+    ) -> str:
         base = self.base_url.rstrip("/")
         if base.endswith("/v1"):
             base = base[:-3]
@@ -195,7 +206,6 @@ class RealLLMClient:
             return None
 
         if response.status_code == 404:
-            # 尝试其他端点
             response = self._session.post(
                 f"{base}/v1/text/chatcompletion_pro",
                 json={
@@ -209,10 +219,27 @@ class RealLLMClient:
 
         response.raise_for_status()
         data = response.json()
+        base_resp = data.get("base_resp") or {}
+        status_code = base_resp.get("status_code")
+        status_msg = str(base_resp.get("status_msg") or "").strip()
 
-        if "choices" in data and len(data["choices"]) > 0:
-            return data["choices"][0]["message"]["content"]
-        raise LLMResponseError(f"MiniMax response error: {data}")
+        choices = data.get("choices") or []
+        if isinstance(choices, list) and choices:
+            message = (choices[0] or {}).get("message") or {}
+            content = message.get("content")
+            if content:
+                return content
+
+        reply = data.get("reply")
+        if isinstance(reply, str) and reply.strip():
+            return reply
+
+        if status_code not in (None, 0):
+            raise LLMResponseError(
+                f"MiniMax response error ({status_code}) for model {model_name}: {status_msg}"
+            )
+
+        raise LLMResponseError(f"MiniMax response error for model {model_name}: {data}")
 
 
 class LLMError(Exception):

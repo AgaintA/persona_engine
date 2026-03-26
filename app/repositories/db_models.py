@@ -1,8 +1,9 @@
 """Database Models - SQLAlchemy models"""
 
-from datetime import datetime
 from sqlalchemy import Column, String, Integer, Float, DateTime, JSON, Text
-from sqlalchemy.ext.declarative import declarative_base
+from sqlalchemy.orm import declarative_base
+
+from ..time_utils import utc_now_naive
 
 Base = declarative_base()
 
@@ -13,6 +14,7 @@ class AgentModel(Base):
 
     id = Column(String, primary_key=True)  # agent_id
     user_id = Column(String, nullable=False)
+    display_name = Column(String, default="小一")
 
     # Traits (JSON)
     warmth = Column(Integer, default=70)
@@ -43,14 +45,22 @@ class AgentModel(Base):
     defensiveness = Column(Integer, default=20)
     play_mode = Column(Integer, default=20)
     focus_mode = Column(String, default="assist")
+    warm_residue = Column(Integer, default=20)
+    guarded_residue = Column(Integer, default=10)
+    initiative_charge = Column(Integer, default=22)
+    unresolved_pull = Column(Integer, default=18)
+    lingering_anchor = Column(String, default="")
 
     # Meta
     total_turns = Column(Integer, default=0)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    cognitive_profile = Column(String, default="default_companion_policy")
+    created_at = Column(DateTime, default=utc_now_naive)
+    updated_at = Column(DateTime, default=utc_now_naive, onupdate=utc_now_naive)
 
     # Seed traits for drift correction
     seed_traits_json = Column(Text, default="{}")
+    persona_card_json = Column(Text, default="{}")
+    preference_profile_json = Column(Text, default="{}")
 
     # Long-term signals
     long_term_signals_json = Column(Text, default="{}")
@@ -70,11 +80,11 @@ class MemoryModel(Base):
 
     content = Column(Text, nullable=False)
     salience = Column(Float, default=0.5)
-    last_mentioned_at = Column(DateTime, default=datetime.utcnow)
+    last_mentioned_at = Column(DateTime, default=utc_now_naive)
     mention_count = Column(Integer, default=1)
 
     # Metadata
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now_naive)
     metadata_json = Column(Text, default="{}")
 
 
@@ -95,7 +105,7 @@ class EventModel(Base):
     # Impact
     impact_json = Column(Text, default="{}")
 
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now_naive)
 
 
 class SignalModel(Base):
@@ -110,4 +120,4 @@ class SignalModel(Base):
     # Signal data
     signal_json = Column(Text, nullable=False)
 
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now_naive)

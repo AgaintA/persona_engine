@@ -1,0 +1,14 @@
+{
+  "models": [
+    {
+      "url": "/models/hiyori_free_zh/runtime/hiyori_free_t08.model3.json",
+      "label": "hiyori_free_zh",
+      "readme": "/models/hiyori_free_zh/ReadMe.txt"
+    },
+    {
+      "url": "/models/kei/kei_basic_free.model3.json",
+      "label": "kei_basic_free",
+      "readme": ""
+    }
+  ]
+}

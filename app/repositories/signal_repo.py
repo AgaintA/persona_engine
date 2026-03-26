@@ -1,9 +1,10 @@
 """In-Memory Signal Repository"""
 
 from typing import Optional, Dict, List
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from ..types.schemas import InteractionSignal
+from ..time_utils import utc_now
 
 
 class InMemorySignalRepository:
@@ -42,7 +43,7 @@ class InMemorySignalRepository:
 
     def get_recent_by_hours(self, agent_id: str, hours: int = 24) -> List[InteractionSignal]:
         """获取最近 N 小时的 Signals"""
-        cutoff = datetime.utcnow() - timedelta(hours=hours)
+        cutoff = utc_now() - timedelta(hours=hours)
         signals = [
             s for s in self._signals.values()
             if s.agent_id == agent_id and s.created_at >= cutoff

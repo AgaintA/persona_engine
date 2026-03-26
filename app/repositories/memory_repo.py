@@ -1,10 +1,10 @@
 """In-Memory Memory Repository"""
 
 from typing import Optional, Dict, List
-from datetime import datetime
 
 from ..types.schemas import MemoryItem
 from ..types.enums import MemoryType
+from ..time_utils import utc_now
 
 
 class InMemoryMemoryRepository:
@@ -88,14 +88,14 @@ class InMemoryMemoryRepository:
         existing.summary = new_summary
         existing.detail = new_detail
         existing.confidence = min(existing.confidence + 0.1, 1.0)
-        existing.last_used_at = datetime.utcnow()
+        existing.last_used_at = utc_now()
         return self.update(existing)
 
     def update_last_used(self, memory_id: str) -> Optional[MemoryItem]:
         """更新最后使用时间"""
         memory = self.get(memory_id)
         if memory:
-            memory.last_used_at = datetime.utcnow()
+            memory.last_used_at = utc_now()
             return self.update(memory)
         return None
 

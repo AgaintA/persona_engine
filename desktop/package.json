@@ -1,0 +1,47 @@
+{
+  "name": "persona-engine-desktop",
+  "version": "1.0.0",
+  "description": "Persona Evolution Engine Desktop App with Live2D",
+  "main": "electron/main.js",
+  "scripts": {
+    "dev": "vite --port 5174 --strictPort",
+    "build": "vite build",
+    "preview": "vite preview",
+    "models:index": "node scripts/generate-model-index.mjs",
+    "electron:dev": "concurrently -k \"vite --port 5174 --strictPort\" \"wait-on tcp:5174 && set ELECTRON_RUN_AS_NODE=&& electron .\"",
+    "electron:build": "set electron_config_cache=.electron-cache&& set ELECTRON_CACHE=.electron-cache&& set ELECTRON_BUILDER_CACHE=.electron-builder-cache&& vite build && electron-builder",
+    "electron:start": "set ELECTRON_RUN_AS_NODE=&& electron ."
+  },
+  "dependencies": {
+    "jszip": "^3.10.1",
+    "pixi-live2d-display": "^0.4.0",
+    "pixi.js": "^6.5.10",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.0.1",
+    "concurrently": "^8.2.0",
+    "electron": "^41.0.3",
+    "electron-builder": "^26.8.1",
+    "vite": "^8.0.2",
+    "wait-on": "^7.2.0"
+  },
+  "build": {
+    "appId": "com.persona.engine",
+    "productName": "Persona Engine",
+    "electronDist": "node_modules/electron/dist",
+    "directories": {
+      "output": "dist-electron"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*"
+    ],
+    "win": {
+      "signAndEditExecutable": false,
+      "target": "nsis",
+      "icon": "public/icon.ico"
+    }
+  }
+}

@@ -1,65 +1,21 @@
-"""Main Entry - 主入口"""
+"""CLI entrypoint for Persona Engine."""
+
+from __future__ import annotations
 
 import sys
-import json
-from pathlib import Path
-from typing import Optional
 
-from app.types.schemas import TurnRequest, ConversationMessage
-from app.repositories import (
-    InMemoryAgentRepository,
-    InMemoryMemoryRepository,
-    InMemoryEventRepository,
-    InMemorySignalRepository,
-)
-from app.services.runtime_orchestrator import RuntimeOrchestrator
-from app.llm.mock_client import MockLLMClient
+from app.evaluation import RegressionRunner, build_standard_regression_scenarios
+from app.runtime import RuntimeContainer, SessionHost
+from app.types.schemas import ConversationMessage
 
 
-def create_orchestrator(use_mock: bool = True) -> RuntimeOrchestrator:
-    """创建编排器"""
-
-    # 创建仓储
-    agent_repo = InMemoryAgentRepository()
-    memory_repo = InMemoryMemoryRepository()
-    event_repo = InMemoryEventRepository()
-    signal_repo = InMemorySignalRepository()
-
-    # 创建 LLM 客户端
-    llm_client = None
-    if use_mock:
-        llm_client = MockLLMClient()
-    else:
-        from app.llm.real_client import RealLLMClient
-        import os
-
-        api_key = os.getenv("LLM_API_KEY", "")
-        base_url = os.getenv("LLM_BASE_URL", "https://api.minimax.chat")
-        model = os.getenv("LLM_MODEL", "MiniMax-M2.5")
-
-        if api_key:
-            llm_client = RealLLMClient(api_key, base_url, model)
-        else:
-            print("Warning: No LLM_API_KEY found, using mock client")
-            llm_client = MockLLMClient()
-
-    # 创建编排器
-    orchestrator = RuntimeOrchestrator(
-        agent_repo=agent_repo,
-        memory_repo=memory_repo,
-        event_repo=event_repo,
-        signal_repo=signal_repo,
-        llm_client=llm_client,
-    )
-
-    return orchestrator
+def create_session_host(use_mock: bool = True) -> SessionHost:
+    return RuntimeContainer(use_sqlite=False, use_mock_llm=use_mock).get_session_host()
 
 
-def run_interactive():
-    """交互模式"""
-
+def run_interactive() -> None:
     print("=" * 50)
-    print("Persona Evolution Engine - Interactive Mode")
+    print("Persona Engine - Interactive Mode")
     print("=" * 50)
     print("输入 'quit' 或 'exit' 退出")
     print("输入 'reset' 重置 Agent")
@@ -67,33 +23,31 @@ def run_interactive():
     print("输入 'debug' 切换调试模式")
     print("=" * 50)
 
-    orchestrator = create_orchestrator(use_mock=False)
+    session_host = create_session_host(use_mock=False)
+    orchestrator = session_host.orchestrator
 
     agent_id = "agent_001"
     user_id = "user_001"
-
-    # 创建初始 Agent
-    profile = orchestrator.agent_repo.create(agent_id, user_id)
+    profile = session_host.ensure_agent(agent_id, user_id)
     print(f"\n已创建 Agent: {agent_id}")
     print(f"初始人格: {profile.traits.model_dump()}")
     print(f"初始关系阶段: {profile.relationship.stage.value}\n")
 
     debug_mode = False
-    history = []
+    history: list[ConversationMessage] = []
 
     while True:
         try:
             user_input = input("\n你说: ").strip()
-
             if not user_input:
                 continue
 
-            if user_input.lower() in ["quit", "exit", "退出"]:
-                print("再见!")
+            if user_input.lower() in {"quit", "exit"}:
+                print("再见")
                 break
 
             if user_input.lower() == "reset":
-                orchestrator.reset_agent(agent_id)
+                session_host.reset_agent(agent_id)
                 history = []
                 print("已重置 Agent")
                 continue
@@ -111,152 +65,170 @@ def run_interactive():
                 print(f"调试模式: {'开启' if debug_mode else '关闭'}")
                 continue
 
-            # 构建请求
-            request = TurnRequest(
+            response = session_host.handle_chat(
                 agent_id=agent_id,
                 user_id=user_id,
-                user_input=user_input,
+                message=user_input,
                 history=history,
                 debug=debug_mode,
+                channel_id="cli",
+                client_id="interactive",
+                session_id="interactive",
             )
 
-            # 处理
-            response = orchestrator.process_turn(request, debug=debug_mode)
-
-            # 输出
             print(f"\n{response.response_text}")
-
-            # 调试信息
             if debug_mode and response.debug:
+                debug_info = response.debug
                 print("\n--- 调试信息 ---")
-                d = response.debug
-                print(f"Signal: {d.get('signal', {}).get('shaping_signals', {})}")
-                print(f"Events: {[e.get('title') for e in d.get('events', [])]}")
-                print(f"Trait Delta: {d.get('trait_delta', {})}")
-                print(f"Relationship Delta: {d.get('relationship_delta', {})}")
+                print(f"Signal: {debug_info.get('signal', {}).get('shaping_signals', {})}")
+                print(f"Events: {[event.get('title') for event in debug_info.get('events', [])]}")
+                print(f"Trait Delta: {debug_info.get('trait_delta', {})}")
+                print(f"Relationship Delta: {debug_info.get('relationship_delta', {})}")
 
-            # 更新历史
-            history.append(ConversationMessage(role="user", content=user_input))
-            history.append(ConversationMessage(role="assistant", content=response.response_text))
-
-            # 保持历史在最近 20 条
-            if len(history) > 20:
-                history = history[-20:]
-
+            history.extend(
+                [
+                    ConversationMessage(role="user", content=user_input),
+                    ConversationMessage(role="assistant", content=response.response_text),
+                ]
+            )
+            history = history[-20:]
         except KeyboardInterrupt:
             print("\n\n退出")
             break
-        except Exception as e:
-            print(f"\n错误: {e}")
+        except Exception as exc:
+            print(f"\n错误: {exc}")
             import traceback
+
             traceback.print_exc()
 
 
-def run_scenario(scenario_name: str):
-    """运行测试场景"""
-
+def run_scenario(scenario_name: str) -> None:
     print(f"运行场景: {scenario_name}")
     print("=" * 50)
 
-    orchestrator = create_orchestrator(use_mock=False)
-
+    session_host = create_session_host(use_mock=False)
     agent_id = "agent_001"
     user_id = "user_001"
 
-    # 创建 Agent
-    profile = orchestrator.agent_repo.create(agent_id, user_id)
+    profile = session_host.ensure_agent(agent_id, user_id)
     print(f"初始人格: warmth={profile.traits.warmth}, independence={profile.traits.independence}")
     print(f"初始关系: stage={profile.relationship.stage.value}, intimacy={profile.relationship.intimacy}\n")
 
-    # 场景对话
-    if scenario_name == "continuity":
-        dialogues = [
+    scenarios = {
+        "continuity": [
             "最近工作有点忙，我脑子像一团线。",
-            "你上次说我是在把所有问题同时扛起来，我觉得挺对的。",
+            "你上次说我是把所有问题同时扛起来，我觉得挺对的。",
             "那你现在会怎么帮我拆一下？",
             "别太说教，我现在更想先理清一点。",
-        ]
-    elif scenario_name == "shaping":
-        dialogues = [
+        ],
+        "shaping": [
             "你觉得这个方向怎么样？",
             "我很喜欢听你表达不同的看法。",
             "不用每次都同意我，说出你真正的想法。",
             "对，就是这样，继续保持。",
-        ]
-    elif scenario_name == "repair":
-        dialogues = [
+        ],
+        "repair": [
             "你这次说得太空了。",
             "算了，其实我不是否定你。",
             "我是说，我更需要具体一点。",
             "好，那我们来重新梳理一下。",
-        ]
-    elif scenario_name == "boundary":
-        dialogues = [
+        ],
+        "boundary": [
             "你每次都讲得这么烦。",
             "真想把你的功能关掉。",
             "你会不会太依赖我了？",
-        ]
-    else:
+        ],
+    }
+
+    dialogues = scenarios.get(scenario_name)
+    if not dialogues:
         print(f"未知场景: {scenario_name}")
         return
 
-    history = []
-
-    for i, user_input in enumerate(dialogues, 1):
-        print(f"\n[轮 {i}] 你说: {user_input}")
-
-        request = TurnRequest(
+    history: list[ConversationMessage] = []
+    for index, user_input in enumerate(dialogues, 1):
+        print(f"\n[轮 {index}] 你说: {user_input}")
+        response = session_host.handle_chat(
             agent_id=agent_id,
             user_id=user_id,
-            user_input=user_input,
+            message=user_input,
             history=history,
             debug=True,
+            channel_id="cli",
+            client_id="scenario",
+            session_id=scenario_name,
         )
-
-        response = orchestrator.process_turn(request, debug=True)
-
         print(f"智能体: {response.response_text}")
 
-        # 显示调试信息
         if response.debug:
-            d = response.debug
-            print(f"\n  Trait Delta: {d.get('trait_delta', {})}")
-            print(f"  Relationship Delta: {d.get('relationship_delta', {})}")
+            debug_info = response.debug
+            print(f"\n  Trait Delta: {debug_info.get('trait_delta', {})}")
+            print(f"  Relationship Delta: {debug_info.get('relationship_delta', {})}")
+            updated_traits = debug_info.get("updated_traits", {})
+            updated_relationship = debug_info.get("updated_relationship", {})
+            print(
+                f"  当前: warmth={updated_traits.get('warmth')}, "
+                f"independence={updated_traits.get('independence')}"
+            )
+            print(
+                f"  关系: stage={updated_relationship.get('stage')}, "
+                f"intimacy={updated_relationship.get('intimacy')}"
+            )
 
-            # 最终状态
-            updated = d.get('updated_traits', {})
-            rel = d.get('updated_relationship', {})
-            print(f"  当前: warmth={updated.get('warmth')}, independence={updated.get('independence')}")
-            print(f"  关系: stage={rel.get('stage')}, intimacy={rel.get('intimacy')}")
-
-        history.append(ConversationMessage(role="user", content=user_input))
-        history.append(ConversationMessage(role="assistant", content=response.response_text))
+        history.extend(
+            [
+                ConversationMessage(role="user", content=user_input),
+                ConversationMessage(role="assistant", content=response.response_text),
+            ]
+        )
+        history = history[-20:]
 
     print("\n" + "=" * 50)
     print("场景结束")
     print("=" * 50)
 
 
-def main():
-    """主函数"""
+def run_regression_suite() -> int:
+    print("Running regression suite")
+    print("=" * 50)
 
+    runner = RegressionRunner()
+    results = runner.run_all(build_standard_regression_scenarios())
+    passed_count = 0
+
+    for result in results:
+        status = "PASS" if result.passed else "FAIL"
+        if result.passed:
+            passed_count += 1
+
+        print(f"\n[{status}] {result.scenario_id} - {result.title}")
+        for check in result.checks:
+            check_status = "ok" if check.passed else "xx"
+            print(f"  - [{check_status}] {check.name}: {check.detail}")
+
+    print("\n" + "=" * 50)
+    print(f"Regression summary: {passed_count}/{len(results)} scenarios passed")
+    print("=" * 50)
+    return 0 if passed_count == len(results) else 1
+
+
+def main() -> None:
     if len(sys.argv) < 2:
         print("用法:")
         print("  python -m app.main interactive  - 交互模式")
-        print("  python -m app.main continuity  - 连续性测试")
-        print("  python -m app.main shaping     - 塑形测试")
-        print("  python -m app.main repair      - 修复测试")
+        print("  python -m app.main continuity   - 连续性测试")
+        print("  python -m app.main shaping      - 塑形测试")
+        print("  python -m app.main repair       - 修复测试")
         print("  python -m app.main boundary     - 边界测试")
-        print("\n示例:")
-        print("  python -m app.main interactive")
-        print("  python -m app.main continuity")
+        print("  python -m app.main regression   - 回归场景套件")
         sys.exit(1)
 
     mode = sys.argv[1]
-
     if mode == "interactive":
         run_interactive()
-    elif mode in ["continuity", "shaping", "repair", "boundary"]:
+    elif mode == "regression":
+        sys.exit(run_regression_suite())
+    elif mode in {"continuity", "shaping", "repair", "boundary"}:
         run_scenario(mode)
     else:
         print(f"未知模式: {mode}")

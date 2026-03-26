@@ -1,147 +1,262 @@
-# Persona Evolution Engine
+# Persona Engine
 
-一个通过长期语言互动、关系事件与记忆沉淀，被用户逐步塑形，并形成连续人格、关系状态与自我叙事能力的专属智能体系统。
+一个面向“长期关系中的人格演化”的角色内核系统。
 
-## 核心特性
+它不是通用聊天助手，也不是大而全的 Agent 平台。  
+它的目标是让一个角色在长期互动中保持连续感、被用户慢慢塑形，并且这种变化是有边界、可解释、可追踪的。
 
-- **连续性**: 智能体保持"同一个它"的连续感
-- **塑形感**: 被用户的说话方式、互动方式逐步影响改变
-- **专属性**: 不是通用AI，而是这段关系里的独特产物
+## 项目定位
+
+Persona Engine 关注的是下面这件事：
+
+- 角色不是每轮都重新开始
+- 用户的互动方式真的会长期影响它
+- 这种影响不会因为几轮诱导就把长期人格写坏
+- 关系不仅存在于文字里，也能沉淀为事件、记忆和舞台反馈
+
+一句话概括：
+
+这是一个“关系可塑、人格有边界、记忆可追踪、身体互动可沉淀”的陪伴体内核。
+
+## 当前能力
+
+项目目前已经形成一条比较完整的主链：
+
+- 输入分析
+- 事件检测
+- 当前状态更新
+- 混合记忆检索
+- 行为策略生成
+- Prompt 组装
+- 回复生成
+- 人格/关系演化
+- 长期写入解释器与 gate
+
+同时，桌面端已经接入了：
+
+- Live2D 状态驱动舞台层
+- 身体互动上报
+- ritual 节律识别
+- `ritual_evidence -> ritual_formation -> relationship_memory` 桥接链
+- 关系事件/记忆时间线
+- 舞台反馈分级
+- 回放与录制
+
+## 核心概念
+
+### 1. 人格 traits
+
+这是角色的慢变量，用来表达“它是谁”。
+
+例如：
+
+- `warmth`
+- `trust`
+- `independence`
+- `boundary`
+- `stability`
+
+定义见 [app/types/schemas.py](/d:/projects/persona_engine/app/types/schemas.py)。
+
+### 2. relationship
+
+这是关系慢变量，用来表达“你们已经发展到什么程度”。
+
+例如：
+
+- `stage`
+- `intimacy`
+- `safety`
+- `mutuality`
+- `shared_worldness`
+- `ritual_density`
+
+### 3. current_state
+
+这是当前轮的快变量，用来表达“它现在是什么状态”。
+
+例如：
+
+- `mood`
+- `energy`
+- `closeness`
+- `defensiveness`
+- `play_mode`
+
+### 4. ritual
+
+ritual 不是单次点击或单轮对话，而是重复出现、逐渐稳定的互动节律。
+
+它的典型链路是：
+
+`身体互动 -> ritual_evidence -> ritual_formation 事件 -> relationship_memory -> Live2D 舞台反馈`
 
 ## 项目结构
 
-```
+```text
 persona_engine/
-├── app/
-│   ├── types/           # 数据类型定义
-│   │   ├── enums.py     # 枚举类型
-│   │   └── schemas.py   # Pydantic 模型
-│   ├── repositories/     # 仓储层
-│   │   ├── agent_repo.py
-│   │   ├── memory_repo.py
-│   │   ├── event_repo.py
-│   │   └── signal_repo.py
-│   ├── services/        # 核心服务
-│   │   ├── input_analyzer.py      # 输入分析
-│   │   ├── event_detector.py      # 事件检测
-│   │   ├── state_engine.py       # 状态引擎
-│   │   ├── memory_engine.py      # 记忆引擎
-│   │   ├── behavior_policy_engine.py  # 行为策略
-│   │   ├── prompt_composer.py    # Prompt 拼装
-│   │   ├── evolution_engine.py   # 演化引擎
-│   │   ├── post_processor.py     # 后处理
-│   │   └── runtime_orchestrator.py  # 运行时编排
-│   ├── llm/            # LLM 客户端
-│   │   ├── mock_client.py
-│   │   └── real_client.py
-│   ├── prompts/        # Prompt 模板
-│   └── main.py         # 主入口
-└── requirements.txt
+├─ app/
+│  ├─ api.py
+│  ├─ main.py
+│  ├─ plugins/
+│  ├─ repositories/
+│  ├─ runtime/
+│  ├─ services/
+│  └─ types/
+├─ desktop/
+│  ├─ electron/
+│  ├─ public/
+│  └─ src/
+├─ tests/
+├─ README.md
+└─ project_product_vision.md
 ```
 
-## 安装依赖
+## 关键模块
+
+### 后端主链
+
+- [runtime_orchestrator.py](/d:/projects/persona_engine/app/services/runtime_orchestrator.py)
+  负责串联整个认知与生成流程
+
+- [persona_update_interpreter.py](/d:/projects/persona_engine/app/services/persona_update_interpreter.py)
+  负责判断长期塑形属于短期影响、关系一致塑形还是模糊/风险信号
+
+- [persona_write_gate.py](/d:/projects/persona_engine/app/services/persona_write_gate.py)
+  决定长期 traits / relationship 是否允许写入
+
+- [memory_engine.py](/d:/projects/persona_engine/app/services/memory_engine.py)
+  负责混合记忆检索与写入
+
+- [session_host.py](/d:/projects/persona_engine/app/runtime/session_host.py)
+  把 API / CLI / 桌面端入口和人格内核解耦
+
+### 身体互动与 ritual
+
+- [embodied_interaction_engine.py](/d:/projects/persona_engine/app/services/embodied_interaction_engine.py)
+  把点击、拖拽等身体互动转成短期状态变化
+
+- [embodied_ritual_tracker.py](/d:/projects/persona_engine/app/services/embodied_ritual_tracker.py)
+  识别重复且稳定的互动节律
+
+- [event_detector.py](/d:/projects/persona_engine/app/services/event_detector.py)
+  把高强度 ritual 候选桥接成 `ritual_formation` 事件
+
+### 桌面端与舞台层
+
+- [App.jsx](/d:/projects/persona_engine/desktop/src/App.jsx)
+  桌面端主入口，负责聊天、回放、录制与关系 cue 分发
+
+- [Live2DViewer.jsx](/d:/projects/persona_engine/desktop/src/components/Live2DViewer.jsx)
+  Live2D 舞台层，支持互动、反馈分级、冷却、合并文案、回放和录制
+
+- [ChatPanel.jsx](/d:/projects/persona_engine/desktop/src/components/ChatPanel.jsx)
+  调试面板，展示解释结果、关系事件、关系记忆与时间线
+
+## 快速开始
+
+### 1. 安装后端依赖
 
 ```bash
 pip install -r requirements.txt
 ```
 
-## 快速开始
-
-### 交互模式
+### 2. 启动 API
 
 ```bash
-cd persona_engine
+python -m app.api
+```
+
+默认监听：
+
+- `http://localhost:8001`
+
+### 3. 运行 CLI 交互模式
+
+```bash
 python -m app.main interactive
 ```
 
-### 运行测试场景
+也可以运行内置场景：
 
 ```bash
-# 连续性测试
 python -m app.main continuity
-
-# 塑形测试
 python -m app.main shaping
-
-# 修复测试
 python -m app.main repair
-
-# 边界测试
 python -m app.main boundary
 ```
 
-## 核心变量
-
-### 人格 Traits (慢变量)
-
-| 变量 | 含义 | 默认值 |
-|------|------|--------|
-| warmth | 温暖度 | 70 |
-| initiative | 主动性 | 55 |
-| humor | 幽默度 | 35 |
-| trust | 信任倾向 | 60 |
-| independence | 独立性 | 58 |
-| boundary | 边界感 | 52 |
-| stability | 情绪稳定度 | 68 |
-| expressiveness | 表达丰富度 | 60 |
-| reflectiveness | 关系反思能力 | 58 |
-| depth_preference | 深度交流偏好 | 65 |
-
-### 关系变量 (慢变量)
-
-| 变量 | 含义 | 默认值 |
-|------|------|--------|
-| stage | 关系阶段 | familiar |
-| intimacy | 亲密度 | 38 |
-| safety | 关系安全感 | 45 |
-| repair_capacity | 修复能力 | 35 |
-| mutuality | 双向关系感 | 42 |
-| shared_worldness | 共世界感 | 20 |
-| ritual_density | 仪式密度 | 10 |
-| volatility | 波动度 | 18 |
-
-### 当前状态 (快变量)
-
-| 变量 | 含义 | 默认值 |
-|------|------|--------|
-| mood | 当前心境 | calm |
-| energy | 当前表达能量 | 60 |
-| closeness | 当前靠近意愿 | 48 |
-| defensiveness | 当前防御性 | 18 |
-| play_mode | 当前玩笑适配度 | 24 |
-| focus_mode | 当前优先模式 | assist |
-
-## 配置 LLM
-
-### 使用真实 LLM
+### 4. 启动桌面端
 
 ```bash
-export LLM_API_KEY="your-api-key"
-export LLM_BASE_URL="https://api.openai.com/v1"
-export LLM_MODEL="gpt-4"
-export USE_MOCK_LLM="false"
+cd desktop
+npm install
+npm run electron:dev
 ```
 
-### 或修改代码
+如果只想构建前端：
 
-在 `app/main.py` 中:
-
-```python
-from app.llm.real_client import RealLLMClient
-
-llm_client = RealLLMClient(
-    api_key="your-api-key",
-    base_url="https://api.openai.com/v1",
-    model="gpt-4"
-)
+```bash
+npm run build
 ```
 
-## 开发说明
+## 调试与验证
 
-本项目是 Persona Evolution Engine v1 的最小可运行 Demo，主要用于验证核心产品命题：
+### 运行测试
 
-1. 用户是否能感受到人格连续性
-2. 用户是否能感受到自己的长期塑形作用
-3. 智能体是否能在不失控的前提下，表现出稳定而细微的人格演化
+```bash
+python -m pytest -q
+```
 
-更多信息请参考项目文档。
+### 编译检查
+
+```bash
+python -m compileall app
+```
+
+### 桌面端构建检查
+
+```bash
+cd desktop
+npm run build
+```
+
+## 产品愿景
+
+我们想做的，不是一个只会回答问题的模型，而是一个会在长期关系中慢慢长出来的专属陪伴体。
+
+这个愿景的核心是：
+
+- 有连续感
+- 有可塑性
+- 有边界
+- 有身体感
+- 有研究和调试价值
+
+更完整的说明见 [project_product_vision.md](/d:/projects/persona_engine/project_product_vision.md)。
+
+## 当前阶段判断
+
+项目目前已经明显超过“单点 Demo”阶段，开始形成一个较完整的角色内核系统。
+
+它现在更像：
+
+- 一个可持续迭代的人格与关系引擎
+- 一个支持桌面舞台层的角色系统底座
+
+而不是：
+
+- 一个通用问答应用
+- 一个以工具调用为核心的 Agent 平台
+
+## 适合继续推进的方向
+
+接下来最值得继续做的，不是盲目扩功能面，而是继续强化下面三条线：
+
+- 更真实的关系沉淀
+- 更自然的舞台回应
+- 更可解释的长期塑形
+
+如果只看当前项目主轴，这条方向已经比较明确：
+
+“让用户感觉到，它不是每次都重新开始，而是在和我一起慢慢长成现在这个样子。”

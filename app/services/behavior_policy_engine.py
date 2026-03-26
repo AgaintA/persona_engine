@@ -1,77 +1,59 @@
-"""Behavior Policy Engine - 行为策略生成"""
+"""Behavior policy engine."""
 
+from __future__ import annotations
+
+from ..types.enums import FocusMode, PrimaryGoal, ResponseLength
 from ..types.schemas import (
-    TraitSnapshot, RelationshipSnapshot, CurrentState,
-    InteractionSignal, BehaviorPolicy
+    BehaviorPolicy,
+    CurrentState,
+    InteractionSignal,
+    PreferenceProfile,
+    RelationshipSnapshot,
+    TraitSnapshot,
 )
-from ..types.enums import PrimaryGoal, ResponseLength
 
 
 class BehaviorPolicyEngine:
-    """行为策略生成引擎"""
-
-    def __init__(self):
-        pass
+    """Generate a response policy from persona, relationship, and short-term state."""
 
     def generate(
         self,
         traits: TraitSnapshot,
         relationship: RelationshipSnapshot,
         current_state: CurrentState,
+        preferences: PreferenceProfile,
         signal: InteractionSignal,
     ) -> BehaviorPolicy:
-        """根据人格、关系、状态、信号生成行为策略"""
-
-        policy = BehaviorPolicy(
-            turn_id=signal.turn_id,
-        )
-
+        policy = BehaviorPolicy(turn_id=signal.turn_id)
         shaping_signals = signal.shaping_signals
 
-        # 1. 确定主目标
-        policy.primary_goal = self._determine_primary_goal(
-            current_state, signal, shaping_signals
-        )
-
-        # 2. 确定回复长度
-        policy.response_length = self._determine_response_length(
-            traits, relationship, shaping_signals
-        )
-
-        # 3. 确定共情确认强度 (validation_level)
-        policy.validation_level = self._calculate_validation_level(
-            relationship, signal, shaping_signals
-        )
-
-        # 4. 确定建议直接度
-        policy.advice_directness = self._calculate_advice_directness(
-            traits, current_state, shaping_signals
-        )
-
-        # 5. 确定追问深度
-        policy.question_depth = self._calculate_question_depth(
-            traits, shaping_signals
-        )
-
-        # 6. 幽默注入
-        policy.humor_injection = self._calculate_humor_injection(
-            traits, current_state, shaping_signals
-        )
-
-        # 7. 自我表露
+        policy.primary_goal = self._determine_primary_goal(current_state, signal, shaping_signals)
+        policy.response_length = self._determine_response_length(traits, relationship, current_state, shaping_signals)
+        policy.validation_level = self._calculate_validation_level(relationship, current_state, signal, shaping_signals)
+        policy.advice_directness = self._calculate_advice_directness(traits, current_state, shaping_signals)
+        policy.question_depth = self._calculate_question_depth(traits, current_state, shaping_signals)
+        policy.humor_injection = self._calculate_humor_injection(traits, current_state, shaping_signals)
         policy.self_disclosure = self._calculate_self_disclosure(
-            traits, relationship, current_state, shaping_signals
+            traits,
+            relationship,
+            current_state,
+            preferences,
+            shaping_signals,
         )
-
-        # 8. 边界表达
-        policy.boundary_expression = self._calculate_boundary_expression(
-            traits, current_state, shaping_signals
-        )
-
-        # 9. 主动延伸
+        policy.boundary_expression = self._calculate_boundary_expression(traits, current_state, shaping_signals)
         policy.proactive_extension = self._calculate_proactive_extension(
-            traits, relationship, shaping_signals
+            traits,
+            relationship,
+            current_state,
+            preferences,
+            shaping_signals,
         )
+        policy.emotional_echo = self._calculate_emotional_echo(current_state, signal)
+        policy.micro_initiative = self._calculate_micro_initiative(policy, current_state, preferences, signal)
+        policy.subtext_level = self._calculate_subtext_level(traits, current_state, preferences, signal)
+        policy.lingering_anchor = current_state.lingering_anchor
+        policy.yearning_thread = self._resolve_yearning_thread(current_state, preferences, relationship, signal)
+        policy.spontaneous_mode = self._resolve_spontaneous_mode(policy, current_state, preferences)
 
         return policy
 
@@ -81,77 +63,56 @@ class BehaviorPolicyEngine:
         signal: InteractionSignal,
         shaping_signals,
     ) -> PrimaryGoal:
-        """确定主目标"""
-
-        # 防御状态优先安抚
-        if current_state.defensiveness > 50:
+        if current_state.defensiveness > 50 or current_state.guarded_residue > 58:
             return PrimaryGoal.COMFORT
-
-        # 情感倾诉优先共情
         if shaping_signals.emotional_disclosure > 0.6:
             return PrimaryGoal.COMFORT
-
-        # 需要解释优先分析
         if signal.response_preference_hint.wants_explanation:
             return PrimaryGoal.ANALYZE
-
-        # 共创意图优先共创
         if shaping_signals.co_creation_intent > 0.5:
             return PrimaryGoal.CO_CREATE
-
-        # 反思类话题
         if "persona_change" in signal.semantic_topic or "relationship" in signal.semantic_topic:
             return PrimaryGoal.REFLECT_AND_EXPLAIN
-
         return PrimaryGoal.RESPOND_HELPFULLY
 
     def _determine_response_length(
         self,
         traits: TraitSnapshot,
         relationship: RelationshipSnapshot,
+        current_state: CurrentState,
         shaping_signals,
     ) -> ResponseLength:
-        """确定回复长度"""
-
-        # 深度偏好影响长度
+        if current_state.unresolved_pull > 70 and traits.depth_preference >= 50:
+            return ResponseLength.MEDIUM_LONG
+        if current_state.warm_residue > 68 and relationship.intimacy >= 40:
+            return ResponseLength.MEDIUM_LONG
         if traits.depth_preference > 70:
             if shaping_signals.emotional_disclosure > 0.5:
                 return ResponseLength.LONG
             return ResponseLength.MEDIUM_LONG
-
         if traits.depth_preference < 40:
             return ResponseLength.SHORT
-
-        # 关系阶段影响
         if relationship.intimacy < 30:
             return ResponseLength.MEDIUM
-
         return ResponseLength.MEDIUM
 
     def _calculate_validation_level(
         self,
         relationship: RelationshipSnapshot,
+        current_state: CurrentState,
         signal: InteractionSignal,
         shaping_signals,
     ) -> int:
-        """计算共情确认强度"""
-
         level = 50
-
-        # 情绪强度高需要更多共情
         level += int(signal.emotion.intensity * 20)
-
-        # 关系亲密增加共情
         level += int(relationship.intimacy / 5)
+        level += current_state.warm_residue // 8
+        level -= current_state.guarded_residue // 10
 
-        # 情感倾诉需要确认
         if shaping_signals.emotional_disclosure > 0.5:
             level += 15
-
-        # 控制压力需要先确认
         if shaping_signals.control_pressure > 0.4:
             level += 10
-
         return self._clamp(level, 20, 95)
 
     def _calculate_advice_directness(
@@ -160,45 +121,31 @@ class BehaviorPolicyEngine:
         current_state: CurrentState,
         shaping_signals,
     ) -> int:
-        """计算建议直接度"""
-
         directness = 50
-
-        # 主动性影响
         directness += (traits.initiative - 50) // 2
-
-        # 独立性影响
         directness += (traits.independence - 50) // 3
+        directness += current_state.initiative_charge // 12
 
-        # 防御状态降低直接度
-        if current_state.defensiveness > 40:
+        if current_state.defensiveness > 40 or current_state.guarded_residue > 50:
             directness -= 15
-
-        # 控制压力降低直接度
         if shaping_signals.control_pressure > 0.5:
             directness -= 20
-
         return self._clamp(directness, 10, 90)
 
     def _calculate_question_depth(
         self,
         traits: TraitSnapshot,
+        current_state: CurrentState,
         shaping_signals,
     ) -> int:
-        """计算追问深度"""
-
         depth = 50
-
-        # 反思性影响
         depth += (traits.reflectiveness - 50) // 2
-
-        # 深度偏好影响
         depth += (traits.depth_preference - 50) // 3
-
-        # 情感倾诉减少追问
+        depth += current_state.unresolved_pull // 9
         if shaping_signals.emotional_disclosure > 0.5:
             depth -= 15
-
+        if current_state.guarded_residue > 55:
+            depth -= 10
         return self._clamp(depth, 10, 90)
 
     def _calculate_humor_injection(
@@ -207,21 +154,13 @@ class BehaviorPolicyEngine:
         current_state: CurrentState,
         shaping_signals,
     ) -> int:
-        """计算幽默注入"""
-
         humor = traits.humor // 2
-
-        # play_mode 影响
         humor += current_state.play_mode // 3
-
-        # 幽默邀请
+        humor += current_state.warm_residue // 14
         if shaping_signals.humor_invitation > 0.5:
             humor += 15
-
-        # 防御状态减少幽默
-        if current_state.defensiveness > 40:
+        if current_state.defensiveness > 40 or current_state.guarded_residue > 45:
             humor -= 20
-
         return self._clamp(humor, 0, 80)
 
     def _calculate_self_disclosure(
@@ -229,25 +168,17 @@ class BehaviorPolicyEngine:
         traits: TraitSnapshot,
         relationship: RelationshipSnapshot,
         current_state: CurrentState,
+        preferences: PreferenceProfile,
         shaping_signals,
     ) -> int:
-        """计算自我表露程度"""
-
         disclosure = 30
-
-        # 表达性影响
         disclosure += (traits.expressiveness - 50) // 2
-
-        # 关系亲密度影响
         disclosure += relationship.intimacy // 5
-
-        # 防御状态减少表露
+        disclosure += current_state.warm_residue // 10
         disclosure -= current_state.defensiveness // 2
-
-        # 接纳不同意见可以增加表露
+        disclosure -= current_state.guarded_residue // 8
         if shaping_signals.acceptance_of_difference > 0.5:
             disclosure += 10
-
         return self._clamp(disclosure, 5, 70)
 
     def _calculate_boundary_expression(
@@ -256,49 +187,129 @@ class BehaviorPolicyEngine:
         current_state: CurrentState,
         shaping_signals,
     ) -> int:
-        """计算边界表达强度"""
-
         boundary = traits.boundary // 2
-
-        # 控制压力增加边界表达
         if shaping_signals.control_pressure > 0.4:
             boundary += 20
-
-        # 防御状态增加边界
         boundary += current_state.defensiveness // 3
-
-        # 过低亲密减少边界
+        boundary += current_state.guarded_residue // 10
         if shaping_signals.intimacy_invitation > 0.6:
             boundary -= 10
-
         return self._clamp(boundary, 5, 80)
 
     def _calculate_proactive_extension(
         self,
         traits: TraitSnapshot,
         relationship: RelationshipSnapshot,
+        current_state: CurrentState,
+        preferences: PreferenceProfile,
         shaping_signals,
     ) -> int:
-        """计算主动延伸程度"""
-
         extension = 40
-
-        # 主动性影响
         extension += (traits.initiative - 50) // 2
+        extension += current_state.initiative_charge // 4
+        extension += current_state.unresolved_pull // 5
+        extension += current_state.warm_residue // 10
+        extension += preferences.autonomous_presence // 10
+        extension += preferences.shared_ritual // 12
 
-        # 共创意图增加延伸
         if shaping_signals.co_creation_intent > 0.5:
             extension += 20
-
-        # 工具型使用减少延伸
         if shaping_signals.instrumental_only > 0.5:
             extension -= 20
+        if current_state.guarded_residue > 50:
+            extension -= 18
 
-        # 关系亲密度影响
         extension += relationship.shared_worldness // 5
-
         return self._clamp(extension, 10, 90)
 
-    def _clamp(self, value: int, min_val: int, max_val: int) -> int:
-        """限制值在范围内"""
+    def _calculate_emotional_echo(
+        self,
+        current_state: CurrentState,
+        signal: InteractionSignal,
+    ) -> int:
+        echo = 30
+        echo += current_state.warm_residue // 2
+        echo += current_state.unresolved_pull // 5
+        echo -= current_state.guarded_residue // 4
+        echo += int(signal.emotion.intensity * 10)
+        return self._clamp(echo, 10, 95)
+
+    def _calculate_micro_initiative(
+        self,
+        policy: BehaviorPolicy,
+        current_state: CurrentState,
+        preferences: PreferenceProfile,
+        signal: InteractionSignal,
+    ) -> int:
+        initiative = 18
+        initiative += policy.proactive_extension // 2
+        initiative += current_state.initiative_charge // 3
+        initiative += current_state.unresolved_pull // 5
+        initiative -= current_state.guarded_residue // 3
+        initiative += preferences.autonomous_presence // 10
+        initiative += preferences.reflective_depth // 14
+        if signal.response_preference_hint.wants_explanation:
+            initiative -= 8
+        return self._clamp(initiative, 0, 95)
+
+    def _calculate_subtext_level(
+        self,
+        traits: TraitSnapshot,
+        current_state: CurrentState,
+        preferences: PreferenceProfile,
+        signal: InteractionSignal,
+    ) -> int:
+        subtext = 24
+        subtext += traits.reflectiveness // 3
+        subtext += current_state.warm_residue // 8
+        subtext += current_state.guarded_residue // 10
+        subtext += preferences.reflective_depth // 12
+        subtext += preferences.gentle_repair // 16
+        if signal.response_preference_hint.wants_explanation:
+            subtext -= 18
+        if current_state.focus_mode == FocusMode.CO_CREATE:
+            subtext -= 8
+        return self._clamp(subtext, 5, 90)
+
+    def _resolve_yearning_thread(
+        self,
+        current_state: CurrentState,
+        preferences: PreferenceProfile,
+        relationship: RelationshipSnapshot,
+        signal: InteractionSignal,
+    ) -> str:
+        if current_state.guarded_residue > 62:
+            return "protect_tone"
+        if current_state.lingering_anchor in {"repair", "disclosure", "relationship"}:
+            return current_state.lingering_anchor
+        if preferences.shared_ritual > 60 and relationship.ritual_density > 22:
+            return "ritual"
+        if preferences.reflective_depth > 60 and ("relationship" in signal.semantic_topic or "persona_change" in signal.semantic_topic):
+            return "reflection"
+        if preferences.playful_lightness > 58 and current_state.warm_residue > 52:
+            return "play"
+        return ""
+
+    def _resolve_spontaneous_mode(
+        self,
+        policy: BehaviorPolicy,
+        current_state: CurrentState,
+        preferences: PreferenceProfile,
+    ) -> str:
+        if policy.micro_initiative < 48 or current_state.guarded_residue > 68:
+            return ""
+        if policy.yearning_thread in {"repair", "protect_tone"}:
+            return "protective_check_in"
+        if policy.yearning_thread in {"relationship", "reflection", "disclosure"}:
+            return "soft_follow_up"
+        if policy.yearning_thread == "ritual":
+            return "gentle_memory_pull"
+        if preferences.autonomous_presence > 62 and preferences.honest_difference > 60:
+            return "tiny_preference"
+        if preferences.playful_lightness > 60 and current_state.warm_residue > 55:
+            return "light_playful_nudge"
+        return "soft_follow_up"
+
+    @staticmethod
+    def _clamp(value: int, min_val: int, max_val: int) -> int:
         return max(min_val, min(max_val, value))

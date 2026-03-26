@@ -1,10 +1,10 @@
 """In-Memory Agent Repository"""
 
 from typing import Optional, Dict
-from datetime import datetime
 
 from ..types.schemas import AgentProfile
 from ..types.enums import AgentStatus
+from ..time_utils import utc_now
 
 
 class InMemoryAgentRepository:
@@ -29,7 +29,7 @@ class InMemoryAgentRepository:
 
     def update(self, profile: AgentProfile) -> AgentProfile:
         """更新 Agent Profile"""
-        profile.meta.updated_at = datetime.utcnow()
+        profile.meta.updated_at = utc_now()
         self._profiles[profile.agent_id] = profile
         return profile
 

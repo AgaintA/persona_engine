@@ -130,7 +130,14 @@ class EvolutionEngine:
         for event in events:
             impact = event.impact.model_dump()
 
-            for rel_var in ["intimacy", "safety", "repair_capacity", "mutuality", "shared_worldness"]:
+            for rel_var in [
+                "intimacy",
+                "safety",
+                "repair_capacity",
+                "mutuality",
+                "shared_worldness",
+                "ritual_density",
+            ]:
                 impact_value = impact.get(rel_var, 0)
                 if impact_value != 0:
                     change = EVOLUTION_BETA * impact_value * event.salience
